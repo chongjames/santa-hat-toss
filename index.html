@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Santa Hat Toss</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A two-player webcam Christmas game: grab the Santa hat off your head and throw it at flying reindeer. Runs entirely in your browser; no video leaves your computer.">
+<style>
+  @font-face { font-family:'Mountains of Christmas'; font-weight:700; font-display:swap;
+    src:url(fonts/mountains-of-christmas-700.woff2) format('woff2'); }
+  @font-face { font-family:'Nunito'; font-weight:200 1000; font-display:swap; src:url(fonts/nunito.woff2) format('woff2'); }
+  :root { --red:#e0213a; --green:#17a05a; --gold:#ffd66b; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#06101f; color:#fff;
+    font-family:'Nunito', 'Avenir Next', 'Helvetica Neue', sans-serif; user-select:none; cursor:default; }
+  #cam { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+  #demoBg { position:fixed; inset:0; background:
+      radial-gradient(ellipse at 50% 120%, #27466e 0%, #0b1a33 55%, #050b18 100%); display:none; }
+  #shade { position:fixed; inset:0; pointer-events:none;
+    background:radial-gradient(ellipse at center, rgba(4,10,30,0) 45%, rgba(4,10,30,.55) 100%),
+               linear-gradient(rgba(10,20,60,.18), rgba(10,20,60,.18)); }
+  #gl { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  .xmas { font-family:'Mountains of Christmas', 'Snell Roundhand', cursive; font-weight:700; }
+
+  #hud { position:fixed; inset:0; pointer-events:none; }
+  .card { position:absolute; top:22px; min-width:170px; padding:10px 22px 12px; border-radius:22px;
+    background:rgba(8,14,30,.55); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+    border:2px solid rgba(255,255,255,.18); box-shadow:0 8px 30px rgba(0,0,0,.35); text-align:center;
+    transition:opacity .4s; }
+  .card.off { opacity:.35; }
+  .card .name { font-size:17px; letter-spacing:.12em; text-transform:uppercase; opacity:.9; }
+  .card .score { font-size:64px; line-height:1; font-weight:900; text-shadow:0 3px 0 rgba(0,0,0,.3); }
+  .card.bump .score { animation:bump .35s; }
+  @keyframes bump { 30% { transform:scale(1.45); } }
+  #c1 { left:26px; border-color:var(--red); } #c1 .name { color:#ff8a98; }
+  #c2 { right:26px; border-color:var(--green); } #c2 .name { color:#7fe6ae; }
+  #timer { position:absolute; top:22px; left:50%; transform:translateX(-50%); padding:6px 30px 10px;
+    border-radius:22px; background:rgba(8,14,30,.55); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+    border:2px solid rgba(255,214,107,.6); font-size:54px; font-weight:900; color:var(--gold);
+    font-variant-numeric:tabular-nums; display:none; }
+  #timer.low { color:#ff6b6b; animation:pulse .5s infinite alternate; }
+  @keyframes pulse { to { transform:translateX(-50%) scale(1.12); } }
+  #hint { position:absolute; bottom:22px; left:50%; transform:translateX(-50%); padding:10px 26px;
+    border-radius:99px; background:rgba(8,14,30,.55); font-size:20px; white-space:nowrap;
+    backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); }
+  .pop { position:absolute; font-size:54px; font-weight:900; transform:translate(-50%,-50%);
+    text-shadow:0 0 18px rgba(255,255,255,.8), 0 3px 0 rgba(0,0,0,.4); animation:rise 1s ease-out forwards; }
+  @keyframes rise { from { opacity:1; margin-top:0; scale:.6; } 25% { scale:1.25; } to { opacity:0; margin-top:-110px; scale:1; } }
+
+  #overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; background:rgba(5,10,28,.5); transition:opacity .5s; padding:20px; }
+  #overlay.hide { opacity:0; pointer-events:none; }
+  #overlay h1 { font-size:clamp(60px, 11vw, 150px); margin:0; line-height:1; color:#fff;
+    text-shadow:0 0 30px rgba(255,80,100,.9), 0 6px 0 #9c1027, 0 12px 30px rgba(0,0,0,.6); }
+  #overlay h2 { font-size:clamp(22px, 3vw, 40px); margin:18px 0 6px; color:var(--gold); font-weight:900; }
+  #overlay p { font-size:clamp(17px, 1.9vw, 26px); margin:6px 0; max-width:900px; line-height:1.4;
+    text-shadow:0 2px 8px rgba(0,0,0,.7); }
+  #overlay .go { margin-top:26px; padding:14px 34px; border-radius:99px; font-size:clamp(18px,2vw,28px); font-weight:900;
+    background:linear-gradient(#ff4a62,#c3122c); box-shadow:0 6px 0 #7d0b1c, 0 12px 30px rgba(0,0,0,.5);
+    animation:bob 1.2s ease-in-out infinite alternate; }
+  @keyframes bob { to { transform:translateY(-8px); } }
+  #overlay .small { font-size:16px; opacity:.75; margin-top:20px; }
+  #ring { width:74px; height:74px; margin-top:18px; visibility:hidden; }
+  #ring circle { fill:none; stroke-width:8; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./lib/three.module.min.js",
+  "three/addons/": "./lib/jsm/",
+  "mp-vision": "./lib/mediapipe/vision_bundle.mjs"
+} }
+</script>
+</head>
+<body>
+<video id="cam" autoplay playsinline muted></video>
+<div id="demoBg"></div>
+<div id="shade"></div>
+<canvas id="gl"></canvas>
+
+<div id="hud">
+  <div class="card off" id="c1"><div class="name">Player 1</div><div class="score" id="s1">0</div></div>
+  <div id="timer">60</div>
+  <div class="card off" id="c2"><div class="name">Player 2</div><div class="score" id="s2">0</div></div>
+  <div id="hint">🎅 Touch your hat to grab it — then fling your hand to throw!</div>
+</div>
+
+<div id="overlay">
+  <h1 class="xmas" id="title">Santa Hat Toss</h1>
+  <h2 id="sub">Loading the North Pole…</h2>
+  <div id="body"><p class="small">Your camera video stays in this browser. Nothing is recorded or sent anywhere.</p></div>
+  <svg id="ring" viewBox="0 0 80 80"><circle cx="40" cy="40" r="34" stroke="rgba(255,255,255,.25)"/>
+    <circle id="ringArc" cx="40" cy="40" r="34" stroke="#ffd66b" stroke-linecap="round"
+      stroke-dasharray="213.6" stroke-dashoffset="213.6" transform="rotate(-90 40 40)"/></svg>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// ───────────────────────── Tunables ─────────────────────────
+const ROUND_SECONDS   = 75;
+const THROW_SPEED     = 3.0;   // hand speed (shoulder-widths / sec) needed to release the hat. Lower = easier.
+const GRAB_RADIUS     = 1.15;  // how close (in head-widths) a hand must be to grab the hat
+const HAT_MIN_SPEED   = 14, HAT_MAX_SPEED = 26;
+const AIM_ASSIST      = 2.4;   // radians/sec the hat may curve toward a reindeer (0 = off)
+// Everything is served from this site: no third-party hosts are contacted.
+const WASM_PATH = new URL('./lib/mediapipe/wasm', location.href).href;
+const MODEL_URL = new URL('./lib/mediapipe/pose_landmarker_lite.task', location.href).href;
+
+const DEMO = new URLSearchParams(location.search).has('demo');
+const $ = id => document.getElementById(id);
+const video = $('cam'), overlay = $('overlay');
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+// ───────────────────────── Renderer / scene ─────────────────────────
+const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), alpha: true, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.setClearColor(0x000000, 0);
+
+const scene = new THREE.Scene();
+const CAM_Z = 12;
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+camera.position.set(0, 0, CAM_Z);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+
+scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x40281a, 1.1));
+const key = new THREE.DirectionalLight(0xfff1d6, 2.6); key.position.set(4, 8, 9); scene.add(key);
+const rim = new THREE.DirectionalLight(0x6fa8ff, 1.6); rim.position.set(-6, 3, -4); scene.add(rim);
+
+let W = 16, H = 9; // visible world size on the z=0 play plane
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  H = 2 * CAM_Z * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  W = H * camera.aspect;
+}
+addEventListener('resize', resize); resize();
+
+// ───────────────────────── Sparkle particles ─────────────────────────
+const MAXP = 3000;
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3);
+const pSize = new Float32Array(MAXP), pAlpha = new Float32Array(MAXP);
+const pVel = new Float32Array(MAXP * 3), pLife = new Float32Array(MAXP), pMax = new Float32Array(MAXP), pGrav = new Float32Array(MAXP);
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+pGeo.setAttribute('aSize', new THREE.BufferAttribute(pSize, 1));
+pGeo.setAttribute('aAlpha', new THREE.BufferAttribute(pAlpha, 1));
+const pMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  uniforms: { uScale: { value: 1 } },
+  vertexShader: `
+    attribute float aSize; attribute float aAlpha; attribute vec3 color;
+    varying vec3 vC; varying float vA; uniform float uScale;
+    void main(){ vC = color; vA = aAlpha;
+      vec4 mv = modelViewMatrix * vec4(position,1.0);
+      gl_PointSize = aSize * uScale / -mv.z; gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `
+    varying vec3 vC; varying float vA;
+    void main(){ vec2 p = gl_PointCoord - 0.5; float d = length(p);
+      float core = smoothstep(0.5, 0.0, d); core *= core;
+      float flare = max(0.0, 1.0 - abs(p.x)*22.0) * max(0.0, 1.0 - abs(p.y)*2.2)
+                  + max(0.0, 1.0 - abs(p.y)*22.0) * max(0.0, 1.0 - abs(p.x)*2.2);
+      float a = (core + flare*0.7) * vA; if (a < 0.003) discard;
+      gl_FragColor = vec4(vC * a, a); }`
+});
+const sparkles = new THREE.Points(pGeo, pMat); sparkles.frustumCulled = false; sparkles.renderOrder = 5; scene.add(sparkles);
+let pNext = 0;
+const tmpC = new THREE.Color();
+function spark(x, y, z, vx, vy, vz, color, size, life, grav = 0) {
+  const i = pNext; pNext = (pNext + 1) % MAXP;
+  pPos[i*3] = x; pPos[i*3+1] = y; pPos[i*3+2] = z;
+  pVel[i*3] = vx; pVel[i*3+1] = vy; pVel[i*3+2] = vz;
+  tmpC.set(color); pCol[i*3] = tmpC.r; pCol[i*3+1] = tmpC.g; pCol[i*3+2] = tmpC.b;
+  pSize[i] = size; pLife[i] = pMax[i] = life; pGrav[i] = grav;
+}
+function burst(x, y, z, colors, n, speed, size = 1) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, Math.PI * 2), s = speed * Math.pow(Math.random(), 0.6);
+    spark(x, y, z, Math.cos(a) * s, Math.sin(a) * s, rand(-1, 1), colors[i % colors.length],
+          rand(0.25, 0.7) * size, rand(0.5, 1.3), 5);
+  }
+}
+function updateSparkles(dt) {
+  for (let i = 0; i < MAXP; i++) {
+    if (pLife[i] <= 0) { pAlpha[i] = 0; continue; }
+    pLife[i] -= dt;
+    pVel[i*3+1] -= pGrav[i] * dt;
+    const drag = 1 - 1.2 * dt;
+    pVel[i*3] *= drag; pVel[i*3+1] *= drag;
+    pPos[i*3] += pVel[i*3] * dt; pPos[i*3+1] += pVel[i*3+1] * dt; pPos[i*3+2] += pVel[i*3+2] * dt;
+    const k = Math.max(0, pLife[i] / pMax[i]);
+    pAlpha[i] = k * (0.7 + 0.3 * Math.sin(pLife[i] * 40 + i));
+  }
+  pGeo.attributes.position.needsUpdate = pGeo.attributes.aAlpha.needsUpdate = true;
+  pGeo.attributes.color.needsUpdate = pGeo.attributes.aSize.needsUpdate = true;
+  pMat.uniforms.uScale.value = renderer.domElement.height * 0.9;
+}
+
+// ───────────────────────── Snow ─────────────────────────
+function softDot() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+const dotTex = softDot();
+const SNOW = 900, snowPos = new Float32Array(SNOW * 3), snowSeed = new Float32Array(SNOW);
+for (let i = 0; i < SNOW; i++) {
+  snowPos[i*3] = rand(-18, 18); snowPos[i*3+1] = rand(-9, 9); snowPos[i*3+2] = rand(-8, 7); snowSeed[i] = rand(0, 100);
+}
+const snowGeo = new THREE.BufferGeometry(); snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ map: dotTex, size: 0.2, transparent: true, opacity: 0.9, depthWrite: false }));
+snow.frustumCulled = false; scene.add(snow);
+function updateSnow(dt, t) {
+  for (let i = 0; i < SNOW; i++) {
+    const s = snowSeed[i];
+    snowPos[i*3+1] -= (0.9 + (s % 1) * 1.3) * dt;
+    snowPos[i*3] += Math.sin(t * 0.8 + s) * 0.35 * dt;
+    if (snowPos[i*3+1] < -9) { snowPos[i*3+1] = 9; snowPos[i*3] = rand(-18, 18); }
+  }
+  snowGeo.attributes.position.needsUpdate = true;
+}
+
+// ───────────────────────── Santa hat model ─────────────────────────
+function fluff(geo, amount) { // lumpy displacement for a fur look
+  const p = geo.attributes.position, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const n = Math.sin(v.x * 9.1 + v.y * 5.3) * Math.sin(v.y * 8.7 + v.z * 6.1) * Math.sin(v.z * 9.9 + v.x * 4.7);
+    v.multiplyScalar(1 + n * amount); p.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals(); return geo;
+}
+const furMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
+function buildHat(colorHex, sheenHex) {
+  const HT = 2.1, K = 0.5;
+  // Bent spine: the cone droops sideways toward its tip
+  const N = 120, spine = [{ x: 0, y: 0, a: 0 }];
+  for (let i = 1; i <= N; i++) {
+    const s = (i / N) * HT, a = K * s * s, pr = spine[i - 1];
+    spine.push({ x: pr.x + Math.sin(a) * HT / N, y: pr.y + Math.cos(a) * HT / N, a });
+  }
+  const cone = new THREE.CylinderGeometry(0.03, 0.93, HT, 40, 40, true); cone.translate(0, HT / 2, 0);
+  const p = cone.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), sp = spine[Math.round(clamp(y / HT, 0, 1) * N)];
+    p.setXY(i, sp.x + Math.cos(sp.a) * x, sp.y - Math.sin(sp.a) * x);
+  }
+  cone.computeVertexNormals();
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(cone, new THREE.MeshPhysicalMaterial({
+    color: colorHex, roughness: 0.7, sheen: 1, sheenColor: sheenHex, sheenRoughness: 0.45, side: THREE.DoubleSide })));
+  const brimG = fluff(new THREE.TorusGeometry(0.95, 0.3, 20, 56), 0.07); brimG.rotateX(Math.PI / 2);
+  g.add(new THREE.Mesh(brimG, furMat));
+  const pom = new THREE.Mesh(fluff(new THREE.IcosahedronGeometry(0.33, 4), 0.08), furMat);
+  pom.position.set(spine[N].x, spine[N].y, 0); g.add(pom);
+  return g;
+}
+
+// ───────────────────────── Reindeer model ─────────────────────────
+const RG = {}; // shared geometry
+const RM = {
+  fur: new THREE.MeshStandardMaterial({ color: 0x8b5a33, roughness: 0.85 }),
+  furDark: new THREE.MeshStandardMaterial({ color: 0x5b381d, roughness: 0.9 }),
+  gold: new THREE.MeshStandardMaterial({ color: 0xffc94d, roughness: 0.25, metalness: 1, emissive: 0x6b4500, emissiveIntensity: 0.6 }),
+  cream: new THREE.MeshStandardMaterial({ color: 0xf5e9d6, roughness: 1 }),
+  antler: new THREE.MeshStandardMaterial({ color: 0xe2cfa6, roughness: 0.6 }),
+  hoof: new THREE.MeshStandardMaterial({ color: 0x1d1512, roughness: 0.4 }),
+  eye: new THREE.MeshStandardMaterial({ color: 0x0b0b0b, roughness: 0.1 }),
+  nose: new THREE.MeshStandardMaterial({ color: 0xff2030, emissive: 0xff1020, emissiveIntensity: 2.2, roughness: 0.3 }),
+  strap: new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.6 }),
+  bell: new THREE.MeshStandardMaterial({ color: 0xffd35a, roughness: 0.2, metalness: 1 }),
+  glow: new THREE.SpriteMaterial({ map: dotTex, color: 0xff3040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }),
+};
+function tube(points, r) {
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p))), 14, r, 7);
+}
+(function buildReindeerGeo() {
+  RG.body = new THREE.CapsuleGeometry(0.42, 0.95, 8, 20).rotateZ(Math.PI / 2);
+  RG.chest = fluff(new THREE.SphereGeometry(0.3, 16, 12), 0.08);
+  RG.neck = tube([[0.55, 0.15, 0], [0.82, 0.55, 0], [1.0, 0.9, 0]], 0.2);
+  RG.head = new THREE.SphereGeometry(0.3, 20, 16).scale(1.2, 1, 0.92);
+  RG.snout = new THREE.SphereGeometry(0.2, 16, 12).scale(1.35, 0.9, 0.95);
+  RG.nose = new THREE.SphereGeometry(0.115, 16, 12);
+  RG.eye = new THREE.SphereGeometry(0.055, 10, 8);
+  RG.ear = new THREE.ConeGeometry(0.09, 0.3, 8).scale(1, 1, 0.5);
+  RG.antlerL = [
+    tube([[0.98, 1.18, 0.13], [0.9, 1.5, 0.3], [0.78, 1.8, 0.4], [0.82, 2.05, 0.5]], 0.04),
+    tube([[0.9, 1.5, 0.3], [1.1, 1.62, 0.38], [1.2, 1.82, 0.42]], 0.032),
+    tube([[0.8, 1.76, 0.4], [0.6, 1.86, 0.46], [0.52, 2.02, 0.48]], 0.03),
+  ];
+  RG.upper = new THREE.CylinderGeometry(0.1, 0.07, 0.5, 8).translate(0, -0.25, 0);
+  RG.lower = new THREE.CylinderGeometry(0.06, 0.05, 0.45, 8).translate(0, -0.22, 0);
+  RG.hoof = new THREE.CylinderGeometry(0.07, 0.08, 0.12, 8).translate(0, -0.48, 0);
+  RG.tail = fluff(new THREE.SphereGeometry(0.14, 10, 8), 0.1);
+  RG.band = new THREE.TorusGeometry(0.44, 0.045, 8, 28).rotateY(Math.PI / 2);
+  RG.collar = new THREE.TorusGeometry(0.235, 0.045, 8, 24);
+  RG.bell = new THREE.SphereGeometry(0.07, 10, 8);
+})();
+function buildReindeer(golden) {
+  const fur = golden ? RM.gold : RM.fur, dark = golden ? RM.gold : RM.furDark;
+  const g = new THREE.Group(), add = (geo, mat, x = 0, y = 0, z = 0, parent = g) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+  add(RG.body, fur);
+  add(RG.chest, RM.cream, 0.58, -0.12, 0);
+  add(RG.neck, fur);
+  add(RG.head, fur, 1.05, 0.97, 0);
+  add(RG.snout, golden ? RM.gold : RM.cream, 1.36, 0.88, 0);
+  add(RG.nose, RM.nose, 1.6, 0.92, 0);
+  const glow = new THREE.Sprite(RM.glow); glow.position.set(1.62, 0.92, 0); g.add(glow);
+  for (const s of [-1, 1]) {
+    add(RG.eye, RM.eye, 1.22, 1.06, 0.21 * s);
+    const ear = add(RG.ear, dark, 0.9, 1.22, 0.24 * s); ear.rotation.set(0.5 * s, 0, 0.5);
+    for (const a of RG.antlerL) { const m = add(a, RM.antler); m.scale.z = s; }
+    add(RG.bell, RM.bell, 0.1, -0.36, 0.27 * s);
+  }
+  add(RG.tail, RM.cream, -0.98, 0.2, 0);
+  add(RG.band, RM.strap, 0.1, 0, 0);
+  const collar = add(RG.collar, RM.strap, 0.7, 0.36, 0); collar.rotation.order = 'ZXY'; collar.rotation.set(Math.PI / 2, 0, -0.6);
+  add(RG.bell, RM.bell, 0.82, 0.16, 0);
+  const legs = [];
+  for (const [x, z, ph] of [[0.48, 0.2, 0], [0.48, -0.2, 0.5], [-0.5, 0.2, Math.PI], [-0.5, -0.2, Math.PI + 0.5]]) {
+    const hip = new THREE.Group(); hip.position.set(x, -0.3, z); g.add(hip);
+    add(RG.upper, fur, 0, 0, 0, hip);
+    const knee = new THREE.Group(); knee.position.y = -0.48; hip.add(knee);
+    add(RG.lower, dark, 0, 0, 0, knee); add(RG.hoof, RM.hoof, 0, 0, 0, knee);
+    legs.push({ hip, knee, ph });
+  }
+  const outer = new THREE.Group(); outer.add(g);
+  outer.userData = { inner: g, legs, glow };
+  return outer;
+}
+
+// ───────────────────────── Audio (synthesised) ─────────────────────────
+let actx = null, master = null, muted = false;
+function initAudio() {
+  if (actx) { actx.resume(); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    master = actx.createGain(); master.gain.value = 0.5; master.connect(actx.destination);
+  } catch (e) { actx = null; }
+}
+function bell(freq, when = 0, vol = 0.25, dur = 1.1) {
+  if (!actx || muted) return;
+  const t = actx.currentTime + when;
+  for (const [m, v] of [[1, 1], [2.76, 0.45], [5.4, 0.2]]) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = freq * m; g.gain.setValueAtTime(vol * v, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur / m);
+    o.connect(g).connect(master); o.start(t); o.stop(t + dur);
+  }
+}
+function whoosh() {
+  if (!actx || muted) return;
+  const len = 0.35, buf = actx.createBuffer(1, actx.sampleRate * len, actx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / d.length);
+  const src = actx.createBufferSource(); src.buffer = buf;
+  const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.5;
+  f.frequency.setValueAtTime(500, actx.currentTime); f.frequency.exponentialRampToValueAtTime(2800, actx.currentTime + len);
+  const g = actx.createGain(); g.gain.value = 0.5; src.connect(f).connect(g).connect(master); src.start();
+}
+const hitSound = big => { const b = big ? 1.5 : 1; [1047, 1319, 1568, 2093].forEach((f, i) => bell(f * b, i * 0.06, 0.22, 1.2)); };
+// "Jingle Bells" (public domain) as a soft looping backing track
+const NOTE = { C: 523.25, D: 587.33, E: 659.25, F: 698.46, G: 783.99 };
+const TUNE = 'E1 E1 E2 E1 E1 E2 E1 G1 C1.5 D.5 E4 F1 F1 F1.5 F.5 F1 E1 E1 E.5 E.5 E1 D1 D1 E1 D2 G2 ' +
+             'E1 E1 E2 E1 E1 E2 E1 G1 C1.5 D.5 E4 F1 F1 F1.5 F.5 F1 E1 E1 E.5 E.5 G1 G1 F1 D1 C4';
+const tune = TUNE.split(' ').map(s => [NOTE[s[0]], parseFloat(s.slice(1))]);
+let tuneIdx = 0, tuneAt = 0;
+function pumpMusic() {
+  if (!actx || muted || state !== 'playing') { tuneAt = 0; return; }
+  const beat = 0.26;
+  if (!tuneAt || tuneAt < actx.currentTime) tuneAt = actx.currentTime + 0.05;
+  while (tuneAt < actx.currentTime + 0.4) {
+    const [f, d] = tune[tuneIdx]; bell(f, tuneAt - actx.currentTime, 0.07, 0.9);
+    tuneAt += d * beat; tuneIdx = (tuneIdx + 1) % tune.length;
+  }
+}
+
+// ───────────────────────── Players ─────────────────────────
+const V2 = THREE.Vector2;
+const PCOL = [{ hat: 0xd0102c, sheen: 0xff8090, css: '#ff5a70', sparks: [0xff4060, 0xffd66b, 0xffffff] },
+              { hat: 0x0e9a4e, sheen: 0x9dffc8, css: '#4be08f', sparks: [0x40ff90, 0xffd66b, 0xffffff] }];
+const players = [0, 1].map(i => {
+  const mesh = buildHat(PCOL[i].hat, PCOL[i].sheen); mesh.visible = false; scene.add(mesh);
+  return {
+    i, seen: -10, active: false, score: 0,
+    head: new V2(), up: new V2(0, 1), tilt: 0, earDist: 1.4, shoulderW: 3.2, hasPose: false, handsUp: 0,
+    hands: [0, 1].map(() => ({ pos: new V2(), vel: new V2(), vis: 0, init: false, wristY: 0 })),
+    hat: { mesh, state: 'head', pos: new V2(), vel: new V2(), rot: 0, spin: 0, scale: 0.8, hand: 0, t: 0, lost: 0, pop: 0, init: false },
+  };
+});
+
+function lmToWorld(l, out) { // normalised video coords → mirrored, cover-fitted world coords
+  const va = (video.videoWidth || 16) / (video.videoHeight || 9), sa = W / H;
+  let x = 1 - l.x, y = l.y;
+  if (va > sa) x = (x - 0.5) * (va / sa) + 0.5; else y = (y - 0.5) * (sa / va) + 0.5;
+  return out.set((x - 0.5) * W, (0.5 - y) * H);
+}
+const _a = new V2(), _b = new V2(), _c = new V2(), _d = new V2();
+function applyPose(pl, lm, now, dt) {
+  const earA = lmToWorld(lm[7], _a), earB = lmToWorld(lm[8], _b);
+  const ev = _c.copy(earB).sub(earA); if (ev.x < 0) ev.negate();
+  const shA = lmToWorld(lm[11], new V2()), shB = lmToWorld(lm[12], new V2());
+  const sw = Math.max(0.6, shA.distanceTo(shB));
+  const ed = Math.max(ev.length(), sw * 0.38);            // ears collapse when the head turns; shoulders keep scale sane
+  const mid = _d.copy(earA).add(earB).multiplyScalar(0.5);
+  const k = pl.hasPose ? 0.55 : 1;
+  pl.head.lerp(mid, k);
+  pl.earDist += (ed - pl.earDist) * (pl.hasPose ? 0.3 : 1);
+  pl.shoulderW += (sw - pl.shoulderW) * (pl.hasPose ? 0.3 : 1);
+  const tilt = clamp(Math.atan2(ev.y, ev.x), -0.9, 0.9);
+  pl.tilt += (tilt - pl.tilt) * (pl.hasPose ? 0.4 : 1);
+  pl.up.set(-Math.sin(pl.tilt), Math.cos(pl.tilt));
+  [[15, 19], [16, 20]].forEach(([wi, ii], h) => {
+    const hand = pl.hands[h], w = lmToWorld(lm[wi], _a), ix = lmToWorld(lm[ii], _b);
+    hand.wristY = w.y;
+    const p = w.lerp(ix, 0.8);
+    hand.vis = lm[wi].visibility ?? 1;
+    if (!hand.init || !pl.hasPose) { hand.pos.copy(p); hand.vel.set(0, 0); hand.init = true; }
+    else {
+      const v = _c.copy(p).sub(hand.pos).divideScalar(Math.max(dt, 1 / 120));
+      hand.vel.lerp(v, 0.6); hand.pos.copy(p);
+    }
+  });
+  pl.seen = now; pl.hasPose = true;
+}
+let lastPoseT = 0;
+function onPoses(poses, now) {
+  const dt = lastPoseT ? now - lastPoseT : 1 / 30; lastPoseT = now;
+  const list = poses.slice(0, 2).map(lm => ({ lm, x: lmToWorld(lm[0], new V2()).x })).sort((a, b) => a.x - b.x);
+  if (list.length === 2) { applyPose(players[0], list[0].lm, now, dt); applyPose(players[1], list[1].lm, now, dt); }
+  else if (list.length === 1) {
+    const x = list[0].x, live = players.filter(p => now - p.seen < 1.2);
+    let pl;
+    if (live.length) pl = live.sort((a, b) => Math.abs(a.head.x - x) - Math.abs(b.head.x - x))[0];
+    else pl = players[x < 0 ? 0 : 1];
+    applyPose(pl, list[0].lm, now, dt);
+  }
+}
+
+// ───────────────────────── Hats ─────────────────────────
+function updateHat(pl, dt, now) {
+  const hat = pl.hat, m = hat.mesh;
+  const targetScale = pl.earDist * 0.56;
+  const headTarget = _a.copy(pl.head).addScaledVector(pl.up, pl.earDist * 0.48);
+  hat.t += dt;
+  if (!hat.init && pl.active) { hat.pos.copy(headTarget); hat.scale = targetScale; hat.init = true; }
+
+  if (hat.state === 'head') {
+    hat.pos.lerp(headTarget, 1 - Math.exp(-28 * dt));
+    hat.rot += (pl.tilt - hat.rot) * (1 - Math.exp(-18 * dt));
+    hat.scale += (targetScale - hat.scale) * (1 - Math.exp(-10 * dt));
+    if (pl.active && hat.t > 0.35) {
+      const centre = _b.copy(headTarget).addScaledVector(pl.up, pl.earDist * 0.35);
+      for (let h = 0; h < 2; h++) {
+        const hand = pl.hands[h];
+        if (hand.vis > 0.5 && hand.pos.distanceTo(centre) < pl.earDist * GRAB_RADIUS) {
+          hat.state = 'held'; hat.hand = h; hat.t = 0; hat.lost = 0;
+          burst(hat.pos.x, hat.pos.y, 1, [0xffffff, 0xffd66b], 10, 3, 0.7); bell(1568, 0, 0.12, 0.4);
+          break;
+        }
+      }
+    }
+  } else if (hat.state === 'held') {
+    const hand = pl.hands[hat.hand];
+    hat.pos.lerp(hand.pos, 1 - Math.exp(-30 * dt));
+    hat.rot += (hand.vel.x * -0.02 - hat.rot) * (1 - Math.exp(-8 * dt));
+    hat.lost = (hand.vis < 0.3 || !pl.active) ? hat.lost + dt : 0;
+    const speed = hand.vel.length();
+    if (hat.lost > 0.6) { hat.state = 'head'; hat.t = 0; }
+    else if (hat.t > 0.22 && speed / pl.shoulderW > THROW_SPEED) {
+      hat.state = 'flying'; hat.t = 0;
+      hat.vel.copy(hand.vel).setLength(clamp(speed * 1.25, HAT_MIN_SPEED, HAT_MAX_SPEED));
+      hat.spin = (hat.vel.x >= 0 ? -1 : 1) * rand(14, 20);
+      whoosh();
+    }
+  } else if (hat.state === 'flying') {
+    if (AIM_ASSIST > 0) { // gentle aim assist: curve toward the nearest reindeer roughly ahead
+      let best = null, bestScore = 0.72;
+      for (const r of deer) {
+        if (r.dead) continue;
+        const d = _b.copy(r.draw).sub(hat.pos), len = d.length();
+        const sc = d.dot(hat.vel) / (len * hat.vel.length() + 1e-6) - len * 0.01;
+        if (sc > bestScore) { bestScore = sc; best = r; }
+      }
+      if (best) {
+        const want = Math.atan2(best.draw.y - hat.pos.y, best.draw.x - hat.pos.x), cur = hat.vel.angle();
+        const diff = Math.atan2(Math.sin(want - cur), Math.cos(want - cur));
+        hat.vel.rotateAround(_c.set(0, 0), clamp(diff, -AIM_ASSIST * dt, AIM_ASSIST * dt));
+      }
+    }
+    hat.vel.y -= 3 * dt;
+    hat.pos.addScaledVector(hat.vel, dt);
+    hat.rot += hat.spin * dt;
+    for (let k = 0; k < 2; k++)
+      spark(hat.pos.x + rand(-.3, .3), hat.pos.y + rand(-.3, .3), 0.4, rand(-1, 1), rand(-1, 1), 0,
+            PCOL[pl.i].sparks[(Math.random() * 3) | 0], rand(0.2, 0.5), rand(0.3, 0.7), 2);
+    for (const r of deer) {
+      if (r.dead) continue;
+      if (hat.pos.distanceTo(r.draw) < r.scale * 1.15 + hat.scale * 0.9) { hitDeer(r, pl); hat.state = 'gone'; hat.t = 0; break; }
+    }
+    if (hat.state === 'flying' && (hat.t > 3.5 || Math.abs(hat.pos.x) > W / 2 + 2.5 || Math.abs(hat.pos.y) > H / 2 + 2.5)) {
+      hat.state = 'gone'; hat.t = 0;
+    }
+  } else if (hat.state === 'gone') {
+    if (hat.t > 0.3) {
+      hat.state = 'head'; hat.t = 0; hat.pop = 1; hat.pos.copy(headTarget); hat.rot = pl.tilt; hat.scale = targetScale;
+      if (pl.active) burst(hat.pos.x, hat.pos.y + hat.scale, 1, [0xffffff, 0xddeeff], 16, 4, 0.8);
+    }
+  }
+  hat.pop = Math.max(0, hat.pop - dt * 3.5);
+  m.visible = hat.init && hat.state !== 'gone' && (pl.active || hat.state === 'flying');
+  const pop = 1 + Math.sin(hat.pop * Math.PI) * 0.35 - (hat.pop > 0.7 ? (hat.pop - 0.7) * 3 : 0);
+  m.position.set(hat.pos.x, hat.pos.y, 0.6);
+  m.rotation.z = hat.rot;
+  m.rotation.y = hat.state === 'flying' ? hat.t * 9 : Math.sin(now * 1.3 + pl.i) * 0.12;
+  m.scale.setScalar(Math.max(0.01, hat.scale * pop));
+  if (pl.i === 1) m.scale.x *= -1; // mirror so the two hats droop away from each other
+}
+
+// ───────────────────────── Reindeer gameplay ─────────────────────────
+const deer = [];
+let spawnIn = 1, elapsed = 0;
+function spawnDeer() {
+  const golden = Math.random() < 0.12;
+  const obj = buildReindeer(golden); scene.add(obj);
+  const edge = Math.random(), m = 2.2;
+  const pos = new V2(), tgt = new V2(rand(-0.3, 0.3) * W, rand(-0.15, 0.4) * H);
+  if (edge < 0.3) pos.set(-W / 2 - m, rand(-0.35, 0.45) * H);
+  else if (edge < 0.6) pos.set(W / 2 + m, rand(-0.35, 0.45) * H);
+  else {
+    const top = edge < 0.82, x = rand(0.2, 0.5) * W * (Math.random() < 0.5 ? -1 : 1);
+    pos.set(x, (top ? 1 : -1) * (H / 2 + m)); tgt.set(-Math.sign(x) * rand(0.15, 0.45) * W, rand(-0.1, 0.2) * H);
+  }
+  const ramp = Math.min(1, elapsed / ROUND_SECONDS);
+  const speed = (golden ? 1.45 : 1) * rand(3.2, 4.6) * (1 + ramp * 0.6);
+  const vel = tgt.sub(pos).setLength(speed);
+  deer.push({ obj, pos, vel, golden, scale: rand(0.62, 0.82) * (golden ? 0.85 : 1), z: rand(-1.2, 0.2), draw: pos.clone(),
+              ph: rand(0, 6), t: 0, dead: 0, entered: false, spinDir: 1, perp: new V2(-vel.y, vel.x).normalize(), bobA: rand(0.3, 0.9), bobF: rand(1.5, 2.6) });
+}
+function hitDeer(r, pl) {
+  r.dead = 0.0001; r.spinDir = Math.sign(pl.hat.vel.x) || 1;
+  r.vel.copy(pl.hat.vel).multiplyScalar(0.35);
+  const pts = r.golden ? 3 : 1;
+  burst(r.draw.x, r.draw.y, 0.8, r.golden ? [0xffd66b, 0xfff3b0, 0xffffff] : PCOL[pl.i].sparks, r.golden ? 90 : 55, 9, 1.3);
+  hitSound(r.golden);
+  if (state === 'playing') {
+    pl.score += pts; $('s' + (pl.i + 1)).textContent = pl.score;
+    const card = $('c' + (pl.i + 1)); card.classList.remove('bump'); void card.offsetWidth; card.classList.add('bump');
+  }
+  popup(r.draw, '+' + pts + (r.golden ? ' ⭐' : ''), r.golden ? '#ffd66b' : PCOL[pl.i].css);
+}
+const _v3 = new THREE.Vector3();
+function popup(p, text, color) {
+  _v3.set(p.x, p.y, 0).project(camera);
+  const el = document.createElement('div'); el.className = 'pop'; el.textContent = text; el.style.color = color;
+  el.style.left = ((_v3.x + 1) / 2 * innerWidth) + 'px'; el.style.top = ((1 - _v3.y) / 2 * innerHeight) + 'px';
+  $('hud').appendChild(el); setTimeout(() => el.remove(), 1000);
+}
+function updateDeer(dt, now) {
+  if (state === 'playing') {
+    spawnIn -= dt;
+    const ramp = Math.min(1, elapsed / ROUND_SECONDS), maxDeer = 4 + Math.round(ramp * 5);
+    if (spawnIn <= 0 && deer.length < maxDeer) { spawnDeer(); spawnIn = rand(0.5, 1.5) * (1.25 - ramp * 0.7); }
+  }
+  for (let i = deer.length - 1; i >= 0; i--) {
+    const r = deer[i], u = r.obj.userData; r.t += dt;
+    r.pos.addScaledVector(r.vel, dt);
+    const bob = Math.sin(r.t * r.bobF + r.ph) * r.bobA;
+    const px = r.pos.x + r.perp.x * bob, py = r.pos.y + r.perp.y * bob;
+    let sc = r.scale, remove = false;
+    if (r.dead) {
+      r.dead += dt; r.vel.y -= 6 * dt;
+      r.obj.rotation.z += r.spinDir * -16 * dt;
+      sc *= Math.max(0, 1 - r.dead / 0.7); if (r.dead > 0.7) remove = true;
+      spark(px, py, 0.5, rand(-2, 2), rand(-2, 2), 0, 0xffd66b, rand(0.2, 0.5), 0.5, 2);
+    } else {
+      const left = r.vel.x < 0, ang = Math.atan2(r.vel.y, r.vel.x);
+      const pitch = left ? Math.atan2(Math.sin(ang - Math.PI), Math.cos(ang - Math.PI)) : ang;
+      r.obj.rotation.z = pitch * 0.6 + Math.cos(r.t * r.bobF + r.ph) * 0.08 * (left ? -1 : 1);
+      u.inner.rotation.y = left ? Math.PI + 0.35 : -0.35;
+      if (Math.abs(px) < W / 2 && Math.abs(py) < H / 2) r.entered = true;
+      const far = Math.abs(px) > W / 2 + 3 || Math.abs(py) > H / 2 + 3;
+      if ((r.entered && far) || r.t > 20 || (state !== 'playing' && far)) remove = true;
+      if (Math.random() < dt * 40) // magic dust trail from the hooves
+        spark(px - r.vel.x * 0.12 + rand(-.3, .3), py - r.scale * 0.6 + rand(-.2, .2), r.z, -r.vel.x * 0.2, rand(-.5, .2), 0,
+              r.golden ? 0xffd66b : (Math.random() < 0.5 ? 0xbfe3ff : 0xffffff), rand(0.15, 0.4), rand(0.5, 1.1), 1);
+    }
+    for (const L of u.legs) {
+      L.hip.rotation.z = Math.sin(r.t * 11 + L.ph) * 0.75; L.knee.rotation.z = -0.5 - Math.cos(r.t * 11 + L.ph) * 0.5;
+    }
+    u.glow.scale.setScalar((r.golden ? 1.3 : 0.9) * (1 + Math.sin(now * 9 + r.ph) * 0.15));
+    r.draw.set(px, py); r.obj.position.set(px, py, r.z); r.obj.scale.setScalar(Math.max(0.001, sc));
+    if (remove) { scene.remove(r.obj); deer.splice(i, 1); }
+  }
+}
+
+// ───────────────────────── Game state ─────────────────────────
+let state = 'loading', timeLeft = ROUND_SECONDS, overAt = 0;
+function showOverlay(title, sub, html, color = '#fff') {
+  $('title').textContent = title; $('title').style.color = color; $('sub').textContent = sub; $('body').innerHTML = html;
+  overlay.classList.remove('hide');
+}
+function toWaiting() {
+  state = 'waiting';
+  showOverlay('Santa Hat Toss', 'A two-player reindeer round-up',
+    `<p>Stand side by side where the camera can see you. A hat appears on each head.</p>
+     <p>✋ <b>Touch your hat</b> to grab it, then <b>fling your hand</b> at a reindeer to throw.</p>
+     <p>Reindeer = 1 point · Golden reindeer = 3 points ⭐</p>
+     <div class="go">🙌 Raise both hands to start — or press SPACE</div>
+     <p class="small">F = full screen · M = mute · click once to switch sound on<br>
+       Your camera video stays in this browser. Nothing is recorded or sent anywhere.</p>`);
+}
+function startGame() {
+  if (state === 'playing' || state === 'loading' || state === 'error') return;
+  state = 'playing'; timeLeft = ROUND_SECONDS; elapsed = 0; spawnIn = 0.6; tuneIdx = 0;
+  players.forEach(p => { p.score = 0; p.handsUp = 0; $('s' + (p.i + 1)).textContent = 0; });
+  overlay.classList.add('hide'); $('timer').style.display = 'block'; $('ring').style.visibility = 'hidden';
+  [784, 988, 1175, 1568].forEach((f, i) => bell(f, i * 0.12, 0.2));
+}
+function endGame(now) {
+  state = 'over'; overAt = now; $('timer').style.display = 'none';
+  const [a, b] = players, tie = a.score === b.score, w = a.score > b.score ? a : b;
+  showOverlay(tie ? "It's a tie!" : `Player ${w.i + 1} wins!`, `${a.score}  —  ${b.score}`,
+    `<p>${tie ? 'Santa is impressed with you both.' : 'Santa has a new favourite helper.'} 🎄</p>
+     <div class="go">🙌 Raise both hands to play again — or press SPACE</div>`, tie ? '#fff' : PCOL[w.i].css);
+  [1568, 1319, 1568, 2093].forEach((f, i) => bell(f, i * 0.16, 0.22, 1.5));
+  for (let i = 0; i < 6; i++) setTimeout(() => burst(rand(-W / 3, W / 3), rand(-H / 4, H / 3), 1,
+      tie ? [0xffffff, 0xffd66b] : PCOL[w.i].sparks, 70, 10, 1.4), i * 250);
+}
+function updateState(dt, now) {
+  players.forEach(p => {
+    p.active = now - p.seen < 0.8;
+    if (!p.active) p.hasPose = false;
+    $('c' + (p.i + 1)).classList.toggle('off', !p.active);
+  });
+  if (state === 'playing') {
+    timeLeft -= dt; elapsed += dt;
+    const s = Math.max(0, Math.ceil(timeLeft));
+    if ($('timer').textContent !== String(s)) { $('timer').textContent = s; if (s <= 5 && s > 0) bell(880, 0, 0.15, 0.3); }
+    $('timer').classList.toggle('low', s <= 10);
+    if (timeLeft <= 0) endGame(now);
+  } else if (state === 'waiting' || (state === 'over' && now - overAt > 3.5)) {
+    let best = 0;
+    for (const p of players) {
+      const up = p.active && p.hands.every(h => h.vis > 0.5 && h.wristY > p.head.y + p.earDist * 0.6);
+      p.handsUp = up ? p.handsUp + dt : Math.max(0, p.handsUp - dt * 2);
+      best = Math.max(best, p.handsUp);
+    }
+    const HOLD = 0.9;
+    $('ring').style.visibility = best > 0.05 ? 'visible' : 'hidden';
+    $('ringArc').style.strokeDashoffset = 213.6 * (1 - Math.min(1, best / HOLD));
+    if (best >= HOLD) startGame();
+  }
+}
+addEventListener('keydown', e => {
+  initAudio();
+  if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); startGame(); }
+  if (e.key === 'f' || e.key === 'F') { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.(); }
+  if (e.key === 'm' || e.key === 'M') { muted = !muted; }
+});
+addEventListener('pointerdown', () => { initAudio(); if (state === 'waiting') startGame(); });
+
+// ───────────────────────── Camera + pose tracking ─────────────────────────
+let landmarker = null, lastVideoT = -1;
+async function initTracking() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }, audio: false });
+  video.srcObject = stream; await video.play();
+  const { PoseLandmarker, FilesetResolver } = await import('mp-vision');
+  const files = await FilesetResolver.forVisionTasks(WASM_PATH);
+  const make = delegate => PoseLandmarker.createFromOptions(files, {
+    baseOptions: { modelAssetPath: MODEL_URL, delegate }, runningMode: 'VIDEO', numPoses: 2,
+    minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+  try { landmarker = await make('GPU'); } catch (e) { console.warn('GPU delegate failed, using CPU', e); landmarker = await make('CPU'); }
+}
+function track(now) {
+  if (DEMO) return onPoses(demoPoses(now), now);
+  if (!landmarker || video.readyState < 2 || video.currentTime === lastVideoT) return;
+  lastVideoT = video.currentTime;
+  try { const res = landmarker.detectForVideo(video, performance.now()); onPoses(res.landmarks || [], now); }
+  catch (e) { console.warn(e); }
+}
+// Demo mode (?demo): two synthetic players so the game can be previewed without a camera
+function demoPoses(t) {
+  return [0.3, 0.7].map((cx, i) => {
+    const lm = Array.from({ length: 33 }, () => ({ x: cx, y: 0.5, visibility: 1 }));
+    const hx = cx + Math.sin(t * 0.8 + i * 2) * 0.02, hy = 0.34, tilt = Math.sin(t * 1.1 + i) * 0.12;
+    const set = (k, x, y) => { lm[k] = { x, y, visibility: 1 }; };
+    set(0, hx, hy);
+    set(7, hx + 0.04 * Math.cos(tilt), hy + 0.04 * Math.sin(tilt)); set(8, hx - 0.04 * Math.cos(tilt), hy - 0.04 * Math.sin(tilt));
+    set(11, hx + 0.09, hy + 0.2); set(12, hx - 0.09, hy + 0.2);
+    // one hand cycles: rest → reach hat → pause → fling outward/upward
+    const c = (t * 0.45 + i * 0.5) % 1; let x, y;
+    const rest = [hx + 0.12, hy + 0.45], hatP = [hx + 0.02, hy - 0.12];
+    const ang = t * 0.7 + i * 3, out = [hx + Math.cos(ang) * 0.3, hy - 0.1 + Math.sin(ang) * 0.25];
+    const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+    if (c < 0.35) [x, y] = mix(rest, hatP, c / 0.35);
+    else if (c < 0.6) [x, y] = hatP;
+    else if (c < 0.68) [x, y] = mix(hatP, out, (c - 0.6) / 0.08);
+    else [x, y] = mix(out, rest, (c - 0.68) / 0.32);
+    set(15, x, y); set(19, x, y); set(16, hx - 0.12, hy + 0.45); set(20, hx - 0.12, hy + 0.45);
+    return lm;
+  });
+}
+
+// ───────────────────────── Main loop ─────────────────────────
+const clock = new THREE.Clock();
+function frame() {
+  requestAnimationFrame(frame);
+  const dt = Math.min(clock.getDelta(), 0.05), now = clock.elapsedTime;
+  if (state !== 'loading' && state !== 'error') {
+    track(now); updateState(dt, now);
+    players.forEach(p => updateHat(p, dt, now));
+    updateDeer(dt, now); pumpMusic();
+  }
+  updateSparkles(dt); updateSnow(dt, now);
+  renderer.render(scene, camera);
+}
+frame();
+
+(async () => {
+  try {
+    if (DEMO) { video.style.display = 'none'; $('demoBg').style.display = 'block'; }
+    else await initTracking();
+    toWaiting();
+  } catch (e) {
+    console.error(e); state = 'error';
+    const denied = e && (e.name === 'NotAllowedError' || e.name === 'NotFoundError' || e.name === 'SecurityError');
+    showOverlay('Oh no!', denied ? 'The camera is not available' : 'Something failed to load',
+      denied ? `<p>Allow camera access for this page (camera icon in the address bar, or
+                System Settings → Privacy &amp; Security → Camera for your browser), then reload.</p>`
+             : `<p>Part of the game did not load. Check the connection and reload.</p>
+                <p class="small">${String(e && e.message || e).replace(/</g, '&lt;')}</p>`);
+  }
+})();
+</script>
+</body>
+</html>
